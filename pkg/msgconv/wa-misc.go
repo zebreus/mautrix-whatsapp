@@ -216,7 +216,7 @@ func (mc *MessageConverter) convertEphemeralSettingMessage(ctx context.Context, 
 	if disappear.Timer == 0 {
 		disappear.Type = ""
 	}
-	dontBridge := portal.Disappear == disappear
+	dontBridge := !isBackfill && portal.Disappear == disappear
 	content := bridgev2.DisappearingMessageNotice(disappear.Timer, false)
 	if !isBackfill {
 		if msg.EphemeralSettingTimestamp == nil || portalMeta.DisappearingTimerSetAt < msg.GetEphemeralSettingTimestamp() {
