@@ -278,12 +278,8 @@ func setTopicID(id, topic string) bridgev2.ExtraUpdater[*bridgev2.Portal] {
 }
 
 func (wa *WhatsAppClient) wrapGroupInfo(ctx context.Context, info *types.GroupInfo) *bridgev2.ChatInfo {
-	sendEventPL := defaultPL
-	// Community announcement groups allow non-admins to send threaded replies.
-	// Power levels can't represent that, but the power level is checked separately when handling messages.
-	if info.IsAnnounce && !info.IsDefaultSubGroup {
-		sendEventPL = adminPL
-	}
+	// Announcement groups don't restrict sending on Matrix: the backfill sends
+	// the messages and system messages from before as their senders.
 	metaChangePL := defaultPL
 	if info.IsLocked {
 		metaChangePL = adminPL
@@ -303,9 +299,8 @@ func (wa *WhatsAppClient) wrapGroupInfo(ctx context.Context, info *types.GroupIn
 			TotalMemberCount: len(info.Participants),
 			MemberMap:        make(map[networkid.UserID]bridgev2.ChatMember, len(info.Participants)),
 			PowerLevels: &bridgev2.PowerLevelOverrides{
-				EventsDefault: &sendEventPL,
-				StateDefault:  ptr.Ptr(nobodyPL),
-				Ban:           ptr.Ptr(nobodyPL),
+				StateDefault: ptr.Ptr(nobodyPL),
+				Ban:          ptr.Ptr(nobodyPL),
 				// TODO allow invites if bridge config says to allow them, or maybe if relay mode is enabled?
 				Events: map[event.Type]int{
 					event.StateRoomName:                metaChangePL,
@@ -432,32 +427,20 @@ func (wa *WhatsAppClient) wrapGroupInfoChange(ctx context.Context, evt *events.G
 			}
 		}
 	}
-	if evt.Announce != nil || evt.Locked != nil {
+	if evt.Locked != nil {
 		if memberChanges == nil {
 			memberChanges = &bridgev2.ChatMemberList{}
 		}
+		metaChangePL := defaultPL
+		if evt.Locked.IsLocked {
+			metaChangePL = adminPL
+		}
 		memberChanges.PowerLevels = &bridgev2.PowerLevelOverrides{
-			Events: make(map[event.Type]int),
-		}
-		if evt.Announce != nil {
-			if evt.Announce.IsAnnounce {
-				memberChanges.PowerLevels.EventsDefault = ptr.Ptr(adminPL)
-			} else {
-				memberChanges.PowerLevels.EventsDefault = ptr.Ptr(defaultPL)
-			}
-			memberChanges.PowerLevels.Events[event.EventEncrypted] = defaultPL
-			memberChanges.PowerLevels.Events[event.EventReaction] = defaultPL
-			memberChanges.PowerLevels.Events[event.EventRedaction] = defaultPL
-			memberChanges.PowerLevels.Events[event.EventUnstablePollResponse] = defaultPL
-		}
-		if evt.Locked != nil {
-			metaChangePL := defaultPL
-			if evt.Locked.IsLocked {
-				metaChangePL = adminPL
-			}
-			memberChanges.PowerLevels.Events[event.StateRoomName] = metaChangePL
-			memberChanges.PowerLevels.Events[event.StateRoomAvatar] = metaChangePL
-			memberChanges.PowerLevels.Events[event.StateTopic] = metaChangePL
+			Events: map[event.Type]int{
+				event.StateRoomName:   metaChangePL,
+				event.StateRoomAvatar: metaChangePL,
+				event.StateTopic:      metaChangePL,
+			},
 		}
 	}
 	return &bridgev2.ChatInfoChange{
