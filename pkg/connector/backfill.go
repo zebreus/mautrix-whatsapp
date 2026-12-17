@@ -17,6 +17,7 @@ import (
 	"go.mau.fi/util/exmaps"
 	"go.mau.fi/util/ptr"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waWeb"
@@ -692,6 +693,7 @@ func (wa *WhatsAppClient) convertHistorySyncMessages(
 	convertedMessages := make([]*bridgev2.BackfillMessage, 0, len(messages))
 	var mediaRequests []*wadb.MediaRequest
 	dups := make(exmaps.Set[networkid.MessageID])
+	responses := &historySyncResponses{wa: wa, portal: portal}
 	for i, msg := range messages {
 		evt, err := cli.ParseWebMessage(portalJID, msg)
 		if err != nil {
@@ -731,6 +733,7 @@ func (wa *WhatsAppClient) convertHistorySyncMessages(
 			continue
 		}
 		convertedMessages = append(convertedMessages, converted)
+		responses.add(ctx, &evt.Info, converted.ID, msg)
 		if mediaReq != nil {
 			mediaRequests = append(mediaRequests, mediaReq)
 		}
@@ -740,6 +743,7 @@ func (wa *WhatsAppClient) convertHistorySyncMessages(
 		Messages: convertedMessages,
 		Cursor:   networkid.PaginationCursor(strconv.FormatUint(oldestTS, 10)),
 		CompleteCallback: func() {
+			responses.replay(ctx)
 			if deleteEverything {
 				wa.deleteHistorySyncMessages(ctx, portalJID, 1<<62, oldestTS)
 			} else {
@@ -940,14 +944,7 @@ func (wa *WhatsAppClient) convertHistorySyncMessage(
 	}
 	mediaReq := wa.processFailedMedia(ctx, portal.PortalKey, wrapped.ID, wrapped.ConvertedMessage, true)
 	for _, reaction := range reactions {
-		var sender types.JID
-		if reaction.GetKey().GetFromMe() {
-			sender = wa.GetLID()
-		} else if reaction.GetKey().GetParticipant() != "" {
-			sender, _ = types.ParseJID(*reaction.Key.Participant)
-		} else if info.Chat.Server == types.DefaultUserServer || info.Chat.Server == types.HiddenUserServer || info.Chat.Server == types.BotServer {
-			sender = info.Chat
-		}
+		sender := wa.historySyncKeySender(info.Chat, reaction.GetKey())
 		if sender.IsEmpty() {
 			continue
 		}
@@ -959,4 +956,17 @@ func (wa *WhatsAppClient) convertHistorySyncMessage(
 		})
 	}
 	return wrapped, mediaReq
+}
+
+// historySyncKeySender returns the sender of a message by its key from a history sync, which is
+// from the user's point of view.
+func (wa *WhatsAppClient) historySyncKeySender(chat types.JID, key *waCommon.MessageKey) (sender types.JID) {
+	if key.GetFromMe() {
+		sender = wa.GetLID()
+	} else if key.GetParticipant() != "" {
+		sender, _ = types.ParseJID(key.GetParticipant())
+	} else if chat.Server == types.DefaultUserServer || chat.Server == types.HiddenUserServer || chat.Server == types.BotServer {
+		sender = chat
+	}
+	return
 }

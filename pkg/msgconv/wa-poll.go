@@ -30,6 +30,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
 
@@ -165,13 +166,18 @@ func (mc *MessageConverter) convertPollUpdateMessage(ctx context.Context, info *
 		log.Err(err).Msg("Failed to decrypt vote message")
 		return failedPollUpdatePart, nil
 	}
+	return mc.PollVoteToMatrix(ctx, pollMessage, vote), nil
+}
 
+// PollVoteToMatrix converts a decrypted vote on a poll.
+func (mc *MessageConverter) PollVoteToMatrix(ctx context.Context, pollMessage *database.Message, vote *waE2E.PollVoteMessage) *bridgev2.ConvertedMessagePart {
+	log := zerolog.Ctx(ctx)
 	selectedHashes := make([]string, len(vote.GetSelectedOptions()))
 	if pollMessage.Metadata.(*waid.MessageMetadata).IsMatrixPoll {
 		mappedAnswers, err := mc.DB.PollOption.GetIDs(ctx, pollMessage.MXID, vote.GetSelectedOptions())
 		if err != nil {
 			log.Err(err).Msg("Failed to get poll option IDs")
-			return failedPollUpdatePart, nil
+			return failedPollUpdatePart
 		}
 		for i, opt := range vote.GetSelectedOptions() {
 			if len(opt) != 32 {
@@ -202,5 +208,5 @@ func (mc *MessageConverter) convertPollUpdateMessage(ctx context.Context, info *
 				"answers": selectedHashes,
 			},
 		},
-	}, nil
+	}
 }
