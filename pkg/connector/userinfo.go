@@ -17,6 +17,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
 
@@ -187,6 +188,7 @@ func (wa *WhatsAppClient) doGhostResync(ctx context.Context, queue map[types.JID
 			log.Err(err).Stringer("jid", jid).Msg("Failed to get user info for puppet in background sync")
 			continue
 		}
+		userInfo.ExtraProfile = aboutProfile(info.Status)
 		ghost.UpdateInfo(ctx, userInfo)
 		wa.syncAltGhostWithInfo(ctx, jid, ghost)
 	}
@@ -293,6 +295,16 @@ func (wa *WhatsAppClient) contactToUserInfo(ctx context.Context, jid types.JID, 
 		ui.ExtraUpdates = bridgev2.MergeExtraUpdaters(ui.ExtraUpdates, wa.fetchGhostAvatar)
 	}
 	return ui
+}
+
+// aboutProfile is what someone says about themselves, as a custom field of their ghost's Matrix
+// profile. An empty one is removed.
+func aboutProfile(about string) database.ExtraProfile {
+	var field any
+	if about != "" {
+		field = about
+	}
+	return *new(database.ExtraProfile).With("us.zebre.about", field)
 }
 
 func updateGhostLastSyncAt(_ context.Context, ghost *bridgev2.Ghost) bool {

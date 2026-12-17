@@ -172,6 +172,8 @@ func (wa *WhatsAppClient) handleWAEvent(rawEvt any) (success bool) {
 		go wa.syncGhost(evt.JID, "push name event", nil)
 	case *events.BusinessName:
 		go wa.syncGhost(evt.JID, "business name event", nil)
+	case *events.UserAbout:
+		go wa.syncGhostAbout(evt.JID, evt.Status)
 
 	case *events.Connected:
 		log.Debug().Msg("Connected to WhatsApp socket")
@@ -816,6 +818,19 @@ func (wa *WhatsAppClient) syncGhost(jid types.JID, reason string, pictureID *str
 		wa.syncAltGhostWithInfo(ctx, jid, ghost)
 	}
 	go wa.syncRemoteProfile(ctx, ghost)
+}
+
+// syncGhostAbout puts a user's new about text in their ghost's profile.
+func (wa *WhatsAppClient) syncGhostAbout(jid types.JID, about string) {
+	log := wa.UserLogin.Log.With().Str("action", "sync ghost about").Stringer("jid", jid).Logger()
+	ctx := log.WithContext(wa.Main.Bridge.BackgroundCtx)
+	ghost, err := wa.Main.Bridge.GetGhostByID(ctx, waid.MakeUserID(jid))
+	if err != nil {
+		log.Err(err).Msg("Failed to get ghost")
+		return
+	}
+	ghost.UpdateInfo(ctx, &bridgev2.UserInfo{ExtraProfile: aboutProfile(about)})
+	wa.syncAltGhostWithInfo(ctx, jid, ghost)
 }
 
 func (wa *WhatsAppClient) handleWAPictureUpdate(ctx context.Context, evt *events.Picture) bool {
