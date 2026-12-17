@@ -693,7 +693,7 @@ func (wa *WhatsAppClient) convertHistorySyncMessages(
 	convertedMessages := make([]*bridgev2.BackfillMessage, 0, len(messages))
 	var mediaRequests []*wadb.MediaRequest
 	dups := make(exmaps.Set[networkid.MessageID])
-	responses := &historySyncResponses{wa: wa, portal: portal}
+	responses := newHistorySyncResponses(wa, portal)
 	for i, msg := range messages {
 		evt, err := cli.ParseWebMessage(portalJID, msg)
 		if err != nil {
