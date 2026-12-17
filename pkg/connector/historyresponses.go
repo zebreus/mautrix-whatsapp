@@ -12,14 +12,15 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
+	"maunium.net/go/mautrix/event"
 
 	"go.mau.fi/mautrix-whatsapp/pkg/waid"
 )
 
 // historySyncResponses are the responses that history sync messages carry besides reactions: votes on
-// polls. Votes refer to their poll by its Matrix event, which only exists once the backfill has
-// sent it, so they are kept as live events and replayed through the live event handlers after the
-// backfill.
+// polls and answers to events. Votes refer to their poll by its Matrix event, which only exists
+// once the backfill has sent it, so all responses are kept as live events and replayed through the
+// live event handlers after the backfill.
 type historySyncResponses struct {
 	wa     *WhatsAppClient
 	portal *bridgev2.Portal
@@ -49,6 +50,33 @@ func (r *historySyncResponses) add(ctx context.Context, info *types.MessageInfo,
 			},
 		})
 	}
+	for _, response := range msg.GetEventResponses() {
+		responder := r.wa.historySyncKeySender(info.Chat, response.GetEventResponseMessageKey())
+		answer := eventAnswers[response.GetEventResponseMessage().GetResponse()]
+		if responder.IsEmpty() || answer == "" {
+			continue
+		}
+		if guests := response.GetEventResponseMessage().GetExtraGuestCount(); guests > 0 {
+			answer = fmt.Sprintf("%s (+%d)", answer, guests)
+		}
+		r.events = append(r.events, &simplevent.PreConvertedMessage{
+			EventMeta: r.meta(ctx, responder, response.GetTimestampMS()),
+			ID:        waid.MakeMessageID(info.Chat, responder, response.GetEventResponseMessageKey().GetID()),
+			Data: &bridgev2.ConvertedMessage{
+				ReplyTo: &networkid.MessageOptionalPartID{MessageID: msgID},
+				Parts: []*bridgev2.ConvertedMessagePart{{
+					Type:    event.EventMessage,
+					Content: &event.MessageEventContent{MsgType: event.MsgNotice, Body: answer},
+				}},
+			},
+		})
+	}
+}
+
+var eventAnswers = map[waE2E.EventResponseMessage_EventResponseType]string{
+	waE2E.EventResponseMessage_GOING:     "Going",
+	waE2E.EventResponseMessage_NOT_GOING: "Not going",
+	waE2E.EventResponseMessage_MAYBE:     "Maybe",
 }
 
 func (r *historySyncResponses) meta(ctx context.Context, sender types.JID, ms int64) simplevent.EventMeta {

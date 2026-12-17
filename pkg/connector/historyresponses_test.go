@@ -22,6 +22,7 @@ func TestHistorySyncResponses(t *testing.T) {
 	own := types.NewJID("491", types.DefaultUserServer)
 	ownLID := types.NewJID("1", types.HiddenUserServer)
 	bob := types.NewJID("492", types.DefaultUserServer)
+	carol := types.NewJID("493", types.DefaultUserServer)
 	chat := types.NewJID("123", types.GroupServer)
 	wa := &WhatsAppClient{
 		Main:      &WhatsAppConnector{Bridge: &bridgev2.Bridge{Config: &bridgeconfig.BridgeConfig{}}},
@@ -36,6 +37,20 @@ func TestHistorySyncResponses(t *testing.T) {
 		PollUpdates: []*waWeb.PollUpdate{
 			{PollUpdateMessageKey: &waCommon.MessageKey{FromMe: ptr.Ptr(true), ID: ptr.Ptr("V1")}, Vote: vote, SenderTimestampMS: ptr.Ptr[int64](2000)},
 			{PollUpdateMessageKey: &waCommon.MessageKey{Participant: ptr.Ptr(bob.String()), ID: ptr.Ptr("V2")}, Vote: vote, SenderTimestampMS: ptr.Ptr[int64](1000)},
+		},
+		EventResponses: []*waWeb.EventResponse{
+			{
+				EventResponseMessageKey: &waCommon.MessageKey{Participant: ptr.Ptr(carol.String()), ID: ptr.Ptr("R1")},
+				TimestampMS:             ptr.Ptr[int64](1500),
+				EventResponseMessage: &waE2E.EventResponseMessage{
+					Response:        waE2E.EventResponseMessage_GOING.Enum(),
+					ExtraGuestCount: ptr.Ptr[int32](2),
+				},
+			},
+			{
+				EventResponseMessageKey: &waCommon.MessageKey{Participant: ptr.Ptr(bob.String()), ID: ptr.Ptr("R2")},
+				EventResponseMessage:    &waE2E.EventResponseMessage{Response: waE2E.EventResponseMessage_UNKNOWN.Enum()},
+			},
 		},
 	})
 
@@ -53,6 +68,8 @@ func TestHistorySyncResponses(t *testing.T) {
 		switch evt := evt.(type) {
 		case *simplevent.Message[*waE2E.PollVoteMessage]:
 			id, data = evt.ID, evt.Data
+		case *simplevent.PreConvertedMessage:
+			id, data = evt.ID, []any{evt.Data.ReplyTo.MessageID, evt.Data.Parts[0].Content.Body}
 		}
 		if evt.GetPortalKey() != portal.PortalKey {
 			t.Errorf("portal key %v", evt.GetPortalKey())
@@ -62,6 +79,7 @@ func TestHistorySyncResponses(t *testing.T) {
 	want := []response{
 		{"123@g.us:1@lid:V1", "lid-1", true, 2000, vote},
 		{"123@g.us:492@s.whatsapp.net:V2", "492", false, 1000, vote},
+		{"123@g.us:493@s.whatsapp.net:R1", "493", false, 1500, []any{networkid.MessageID("poll"), "Going (+2)"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
