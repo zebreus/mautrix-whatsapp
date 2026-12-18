@@ -293,7 +293,7 @@ func (wa *WhatsAppClient) handleWAHistorySync(
 		var newerTS uint64
 		for i, rawMsg := range rawMessages {
 			// Don't store messages that will just be skipped.
-			msgEvt, err := wa.Client.ParseWebMessage(jid, rawMsg.GetMessage())
+			msgEvt, err := wa.parseHistoryMessage(wa.Client, jid, rawMsg.GetMessage())
 			if err != nil && getMessageType(rawMsg.GetMessage().GetMessage()) == "ignore" {
 				ignoredTypes++
 				continue
@@ -695,7 +695,7 @@ func (wa *WhatsAppClient) convertHistorySyncMessages(
 	dups := make(exmaps.Set[networkid.MessageID])
 	responses := newHistorySyncResponses(wa, portal)
 	for i, msg := range messages {
-		evt, err := cli.ParseWebMessage(portalJID, msg)
+		evt, err := wa.parseHistoryMessage(cli, portalJID, msg)
 		if err != nil {
 			if explodeOnError {
 				// This should never happen because the info is already parsed once before being stored in the database

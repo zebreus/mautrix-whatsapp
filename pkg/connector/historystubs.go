@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/event"
 
@@ -114,6 +116,19 @@ var historyStubs = map[waWeb.WebMessageInfo_StubType]func(s *historyStub) string
 // isHistoryStub tells whether a message of a history sync is a system message that the bridge shows.
 func isHistoryStub(msg *waWeb.WebMessageInfo) bool {
 	return msg.GetMessage() == nil && historyStubs[msg.GetMessageStubType()] != nil
+}
+
+// parseHistoryMessage parses a message of a history sync. The phone stores system messages as the
+// user's own, with the user who made the change as the participant, which ParseWebMessage ignores in
+// the user's own messages.
+func (wa *WhatsAppClient) parseHistoryMessage(cli *whatsmeow.Client, chat types.JID, msg *waWeb.WebMessageInfo) (*events.Message, error) {
+	evt, err := cli.ParseWebMessage(chat, msg)
+	if err != nil || !isHistoryStub(msg) || msg.GetParticipant() == "" {
+		return evt, err
+	}
+	evt.Info.Sender, err = types.ParseJID(msg.GetParticipant())
+	evt.Info.IsFromMe = wa.IsOwnJID(evt.Info.Sender)
+	return evt, err
 }
 
 // convertHistoryStub converts a system message of a history sync to a notice, or returns nil if it
