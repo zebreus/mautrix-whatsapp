@@ -18,6 +18,8 @@ package msgconv
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +35,8 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/util/cbcutil"
+	"go.mau.fi/whatsmeow/util/hkdfutil"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/event"
@@ -341,6 +345,35 @@ func prepareMediaMessage(rawMsg MediaMessage) *PreparedMedia {
 // TODO read this from config?
 const uploadFileThreshold = 5 * 1024 * 1024
 
+const mediaHMACLength = 10
+
+// downloadUnhashed downloads an attachment whose ciphertext doesn't match its hash.
+// Phones that upload one again on request use the same key, but not always the same
+// file. The HMAC still proves that the file comes from someone with the key.
+func downloadUnhashed(ctx context.Context, client *whatsmeow.Client, message whatsmeow.DownloadableMessage) ([]byte, error) {
+	mediaType := whatsmeow.GetMediaType(message)
+	// Without hashes and key, whatsmeow returns the file as it is.
+	data, err := client.DownloadMediaWithPath(ctx, message.GetDirectPath(), nil, nil, nil, mediaType, "", true)
+	if err != nil {
+		return nil, err
+	} else if len(data) <= mediaHMACLength {
+		return nil, whatsmeow.ErrTooShortFile
+	}
+	keys := hkdfutil.SHA256(message.GetMediaKey(), nil, []byte(mediaType), 112)
+	iv, cipherKey, macKey := keys[:16], keys[16:48], keys[48:80]
+	ciphertext, mac := data[:len(data)-mediaHMACLength], data[len(data)-mediaHMACLength:]
+	h := hmac.New(sha256.New, macKey)
+	h.Write(iv)
+	h.Write(ciphertext)
+	log := zerolog.Ctx(ctx).With().Int("size", len(data)).Hex("start", data[:mediaHMACLength]).Logger()
+	if !hmac.Equal(h.Sum(nil)[:mediaHMACLength], mac) {
+		log.Warn().Msg("Attachment with a mismatching hash has an invalid HMAC")
+		return nil, whatsmeow.ErrInvalidMediaHMAC
+	}
+	log.Warn().Msg("Attachment with a mismatching hash has a valid HMAC, using it")
+	return cbcutil.Decrypt(cipherKey, iv, ciphertext)
+}
+
 func (mc *MessageConverter) MediaRetryToMatrix(
 	ctx context.Context,
 	part *PreparedMedia,
@@ -388,7 +421,16 @@ func (mc *MessageConverter) reuploadWhatsAppAttachment(
 	if part.Info.Size > uploadFileThreshold {
 		var err error
 		part.URL, part.File, err = intent.UploadMediaStream(ctx, roomID, -1, true, func(file io.Writer) (*bridgev2.FileStreamResult, error) {
-			err := client.DownloadToFile(ctx, message, file.(*os.File))
+			f := file.(*os.File)
+			err := client.DownloadToFile(ctx, message, f)
+			if errors.Is(err, whatsmeow.ErrInvalidMediaEncSHA256) {
+				var data []byte
+				if data, err = downloadUnhashed(ctx, client, message); err == nil {
+					if err = f.Truncate(0); err == nil {
+						_, err = f.WriteAt(data, 0)
+					}
+				}
+			}
 			if errors.Is(err, whatsmeow.ErrInvalidMediaSHA256) {
 				zerolog.Ctx(ctx).Warn().Err(err).Msg("Mismatching media checksums in message. Ignoring because WhatsApp seems to ignore them too")
 			} else if err != nil {
@@ -396,7 +438,7 @@ func (mc *MessageConverter) reuploadWhatsAppAttachment(
 			}
 			if part.Info.MimeType == "" {
 				header := make([]byte, 512)
-				n, _ := file.(*os.File).ReadAt(header, 0)
+				n, _ := f.ReadAt(header, 0)
 				part.Info.MimeType = http.DetectContentType(header[:n])
 			}
 			part.FillFileName()
@@ -410,6 +452,9 @@ func (mc *MessageConverter) reuploadWhatsAppAttachment(
 		}
 	} else {
 		data, err := client.Download(ctx, message)
+		if errors.Is(err, whatsmeow.ErrInvalidMediaEncSHA256) {
+			data, err = downloadUnhashed(ctx, client, message)
+		}
 		if errors.Is(err, whatsmeow.ErrInvalidMediaSHA256) {
 			zerolog.Ctx(ctx).Warn().Err(err).Msg("Mismatching media checksums in message. Ignoring because WhatsApp seems to ignore them too")
 		} else if err != nil {
