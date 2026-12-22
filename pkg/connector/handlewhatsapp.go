@@ -178,6 +178,10 @@ func (wa *WhatsAppClient) handleWAEvent(rawEvt any) (success bool) {
 	case *events.Connected:
 		log.Debug().Msg("Connected to WhatsApp socket")
 		wa.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
+		// Also the requests that the bridge saved, but stopped before it sent them.
+		if mrc := wa.Main.Config.HistorySync.MediaRequests; mrc.AutoRequestMedia && mrc.RequestMethod == MediaRequestMethodImmediate {
+			go wa.sendMediaRequests(ctx)
+		}
 		if wa.offlineSyncWaiter.Load() == nil {
 			go func() {
 				wa.resyncWASARootSecrets(ctx)
