@@ -20,6 +20,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -542,6 +544,16 @@ func (evt *WAMediaRetry) ConvertEdit(ctx context.Context, portal *bridgev2.Porta
 		}
 	}
 	log.Trace().Any("retry_content", retryData).Msg("Decrypted successful media retry response")
+	// TEMPORARY: keep media retries for debugging, while the directory exists.
+	if dir := "/var/lib/mautrix-whatsapp/retry-debug"; retryData.GetDirectPath() != "" {
+		if _, statErr := os.Stat(dir); statErr == nil {
+			raw, dlErr := evt.wa.Client.DownloadMediaWithPath(ctx, retryData.GetDirectPath(), nil, nil, nil, mediaMeta.FailedKeys.Type, "", true)
+			name := filepath.Join(dir, evt.MessageID)
+			_ = os.WriteFile(name+".bin", raw, 0600)
+			dump, _ := json.Marshal(map[string]any{"retry": retryData, "keys": mediaMeta.FailedKeys, "download_error": fmt.Sprint(dlErr)})
+			_ = os.WriteFile(name+".json", dump, 0600)
+		}
+	}
 	err = evt.wa.mediaRetryLock.Acquire(ctx, 1)
 	if err != nil {
 		return nil, fmt.Errorf("failed to acquire media retry lock: %w", err)
